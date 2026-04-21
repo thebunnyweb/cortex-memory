@@ -1,0 +1,123 @@
+---
+title: Cortex Memory
+description: Universal pluggable memory layer for AI applications
+---
+
+import { Callout, Cards, Card, Steps, Tabs, Tab } from 'nextra/components'
+
+# Cortex Memory
+
+**Universal pluggable memory layer for AI applications.**
+
+Every AI framework reinvents memory badly — or not at all. Cortex is the missing piece: a single decorator that gives your chatbots, agents, and assistants genuine long-term memory across sessions.
+
+```python
+from cortex import CortexMemory
+
+memory = CortexMemory(user_id="alice", storage="local", anthropic_api_key="...")
+
+@memory.wrap
+async def chat(messages: list, user_id: str) -> str:
+    return await your_llm(messages)
+
+# That's it. Memory loads before, saves after — automatically.
+```
+
+---
+
+## Why Cortex
+
+| | Without Cortex | With Cortex |
+|---|---|---|
+| Cross-session memory | Lost on every restart | Persists forever |
+| Framework lock-in | Trapped in one SDK | Works everywhere |
+| Integration work | Dozens of lines of plumbing | One decorator |
+| Retrieval | Keyword dump | Semantic + synthesized |
+| Deduplication | Facts accumulate | Conflict-aware merging |
+
+---
+
+## Two integration styles
+
+<Tabs items={['Decorator (recommended)', 'Direct API']}>
+  <Tab>
+    **Zero plumbing. One decorator.**
+
+    ```python
+    memory = CortexMemory(user_id="alice", storage="local", anthropic_api_key="...")
+
+    @memory.wrap
+    async def chat(messages: list, user_id: str) -> str:
+        return await your_llm(messages)
+    ```
+
+    For LangGraph nodes:
+
+    ```python
+    @memory.node
+    async def chat(state: dict) -> dict:
+        response = await llm(state["messages"])
+        return {"messages": [{"role": "assistant", "content": response}]}
+    ```
+  </Tab>
+  <Tab>
+    **Manual control for custom flows.**
+
+    ```python
+    # Before the LLM call — inject context
+    context = await memory.get_context(user_message)
+
+    # After the response — save to memory
+    await memory.add(conversation_messages)
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Memory types
+
+Cortex extracts and stores five categories of memory per user:
+
+| Type | What it stores | Example |
+|---|---|---|
+| `identity` | Who the user is | "Alice is a Python backend engineer" |
+| `preference` | How they like things | "Prefers async code and detailed answers" |
+| `goal` | What they're working on | "Building a fraud detection service" |
+| `fact` | Important facts | "Using Python 3.12, team of 4" |
+| `episode` | Past events | "Resolved Redis pool bug on April 20" |
+
+---
+
+## Storage tiers
+
+<Cards>
+  <Card title="⚡ Tier 1 — Local" href="/tiers#tier-1--local">
+    Zero setup. ChromaDB on disk. `pip install 'cortex-memory[local]'`
+  </Card>
+  <Card title="🐘 Tier 2 — Postgres" href="/tiers#tier-2--postgres">
+    Self-hosted pgvector. Multi-user, team scale.
+  </Card>
+  <Card title="☁️ Tier 3 — Cloud" href="/tiers#tier-3--cloud">
+    Managed, SOC 2, zero infra. API key only.
+  </Card>
+</Cards>
+
+---
+
+## Get started
+
+<Cards>
+  <Card title="Quickstart →" href="/quickstart">
+    Running in 5 minutes
+  </Card>
+  <Card title="LangGraph →" href="/integrations/langgraph">
+    One decorator, no nodes
+  </Card>
+  <Card title="Rasa →" href="/integrations/rasa">
+    Drop-in custom actions
+  </Card>
+  <Card title="API Reference →" href="/api-reference">
+    Full method docs
+  </Card>
+</Cards>

@@ -1,0 +1,12 @@
+{
+  "index":                "Introduction",
+  "quickstart":           "Quickstart",
+  "concepts":             "How It Works",
+  "tiers":                "Storage Tiers",
+  "integrations":         "Integrations",
+  "enterprise-auth":      "Enterprise Auth (LLM)",
+  "enterprise-embedding": "Enterprise Auth (Embeddings)",
+  "api-reference":        "API Reference",
+  "deployment":           "Deployment",
+  "security":             "Security & Privacy"
+}

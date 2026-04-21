@@ -1,0 +1,56 @@
+---
+title: LangChain
+description: Drop-in ConversationBufferMemory replacement
+---
+
+# LangChain
+
+Drop-in replacement for `ConversationBufferMemory` with persistent cross-session storage.
+
+---
+
+## With `@memory.wrap` (recommended)
+
+```python
+from cortex import CortexMemory
+
+memory = CortexMemory(user_id="alice", storage="local", anthropic_api_key="...")
+
+@memory.wrap
+async def chat(messages: list, user_id: str) -> str:
+    response = await your_langchain_chain.arun(messages[-1]["content"])
+    return response
+```
+
+---
+
+## As a LangChain memory object
+
+```python
+from langchain.chains import ConversationChain
+from langchain_anthropic import ChatAnthropic
+from cortex import CortexMemory
+from cortex.integrations.langchain import CortexLangChainMemory
+
+memory    = CortexMemory(user_id="alice", storage="local", anthropic_api_key="...")
+lc_memory = CortexLangChainMemory(memory)
+
+chain = ConversationChain(llm=ChatAnthropic(model="claude-opus-4-7"), memory=lc_memory)
+
+await chain.arun("I'm building a FastAPI service with Redis.")
+# Next call — context is remembered automatically
+await chain.arun("How should I handle connection pooling?")
+```
+
+---
+
+## CortexLangChainMemory API
+
+```python
+lc_memory = CortexLangChainMemory(memory, memory_key="chat_history")
+
+lc_memory.memory_variables                        # → ["chat_history"]
+await lc_memory.load_memory_variables(inputs)     # → {"chat_history": "..."}
+await lc_memory.save_context(inputs, outputs)     # → None
+lc_memory.clear()                                 # → None
+```

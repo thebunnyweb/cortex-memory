@@ -1,0 +1,29 @@
+node_modules/
+dist/
+build/
+.env
+.DS_Store
+*.log
+
+# Next.js
+docs-site/.next/
+docs-site/out/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+*.egg-info/
+.eggs/
+
+# ChromaDB local storage
+.cortex_memory/
+
+# Coverage / test artifacts
+.coverage
+htmlcov/
+.pytest_cache/
+
+# MkDocs build output
+site/

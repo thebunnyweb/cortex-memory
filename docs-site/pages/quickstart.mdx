@@ -1,0 +1,135 @@
+---
+title: Quickstart
+description: Get Cortex Memory running in under 5 minutes
+---
+
+import { Steps, Callout, Tabs, Tab } from 'nextra/components'
+
+# Quickstart
+
+Get Cortex Memory running in under 5 minutes.
+
+<Steps>
+
+### Install
+
+```bash
+pip install 'cortex-memory[local]'
+```
+
+This installs the Tier 1 bundle: ChromaDB for storage + Anthropic SDK for LLM inference.
+
+### Set your API key
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Or create a `.env` file:
+
+```
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+### Add the decorator to your LLM function
+
+```python
+import asyncio
+from cortex import CortexMemory
+
+memory = CortexMemory(
+    user_id="alice",
+    storage="local",
+    anthropic_api_key="sk-ant-...",
+)
+
+@memory.wrap
+async def chat(messages: list, user_id: str) -> str:
+    # Your existing LLM call — unchanged
+    import anthropic
+    client = anthropic.AsyncAnthropic()
+    r = await client.messages.create(
+        model="claude-opus-4-7",
+        max_tokens=512,
+        messages=messages,
+    )
+    return r.content[0].text
+
+async def main():
+    # Session 1: Alice introduces herself
+    await chat(
+        messages=[{"role": "user", "content": "I'm Alice, Python engineer. I love async/await."}],
+        user_id="alice",
+    )
+
+    # Session 2: memory is automatic — Alice is remembered
+    reply = await chat(
+        messages=[{"role": "user", "content": "How should I structure my Redis client?"}],
+        user_id="alice",
+    )
+    print(reply)  # response will reference Alice's stack and preferences
+
+asyncio.run(main())
+```
+
+### Run the included example
+
+```bash
+python examples/01_quickstart.py
+```
+
+</Steps>
+
+---
+
+## What just happened
+
+When you called `chat()` the second time, Cortex automatically:
+
+1. **Retrieved** relevant memories about Alice (identity, preferences, stack)
+2. **Injected** them as a system message before calling your LLM
+3. **Saved** the new exchange back to memory after
+
+Your LLM function didn't change at all. The decorator handled everything.
+
+---
+
+## Next steps
+
+<Tabs items={['LangGraph', 'Rasa', 'Direct API']}>
+  <Tab>
+    ```python
+    @memory.node
+    async def chat(state: dict) -> dict:
+        response = await llm(state["messages"])
+        return {"messages": [{"role": "assistant", "content": response}]}
+
+    # One node, no separate load/save nodes needed
+    graph.add_node("chat", chat)
+    ```
+
+    → [Full LangGraph guide](/integrations/langgraph)
+  </Tab>
+  <Tab>
+    ```python
+    class ActionLoadMemory(Action):
+        def run(self, dispatcher, tracker, domain):
+            memory = CortexMemory(user_id=tracker.sender_id, ...)
+            context = memory.get_context_sync(tracker.latest_message["text"])
+            return [SlotSet("memory_context", context)]
+    ```
+
+    → [Full Rasa guide](/integrations/rasa)
+  </Tab>
+  <Tab>
+    ```python
+    # Manual: retrieve context before LLM
+    context = await memory.get_context(user_message)
+
+    # Manual: save after response
+    await memory.add(messages)
+    ```
+
+    → [Full API Reference](/api-reference)
+  </Tab>
+</Tabs>

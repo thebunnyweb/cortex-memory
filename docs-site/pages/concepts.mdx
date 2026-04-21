@@ -1,0 +1,222 @@
+---
+title: How It Works
+description: Exactly what gets saved, how it's stored, and how it's retrieved
+---
+
+import { Callout } from 'nextra/components'
+
+# How It Works
+
+## What actually gets saved
+
+**The raw conversation is never stored.** Only extracted facts.
+
+When `memory.add(messages)` is called, Cortex sends the full conversation to an LLM. The LLM reads it and extracts only facts worth keeping long-term — formatted as structured records.
+
+Example: if a user says *"I'm Alice, a Python engineer, I hate writing tests"*, the LLM extracts:
+
+```
+[identity]   "Alice is a Python backend engineer"            confidence: 0.95
+[preference] "Dislikes writing tests"                        confidence: 0.88
+```
+
+Not the raw sentence. Not every word. Just the facts, typed and scored.
+
+Each record stored looks like this:
+
+```python
+Memory(
+    id          = "f3a9c2...",
+    user_id     = "alice",
+    content     = "Alice is a Python backend engineer",
+    category    = MemoryCategory.IDENTITY,
+    confidence  = 0.95,
+    created_at  = datetime(...),
+    updated_at  = datetime(...),
+)
+```
+
+Plus its **vector embedding** — a list of numbers representing the *meaning* of the content — stored alongside for semantic search.
+
+---
+
+## Where embeddings come from
+
+Embeddings are what make semantic search work. Every memory fact needs to be embedded before storage, and every search query needs to be embedded before retrieval.
+
+| Tier | Embedding model | How |
+|---|---|---|
+| **Tier 1 (local), no OpenAI key** | `all-MiniLM-L6-v2` via onnxruntime | Downloaded ~23 MB on first use to `~/.cache/chroma/`. Runs locally, no API call. |
+| **Tier 1 (local), OpenAI key provided** | `text-embedding-3-small` | API call to OpenAI. No local model download. |
+| **Tier 2 (postgres)** | `text-embedding-3-small` | OpenAI API. Requires `OPENAI_API_KEY`. |
+| **Tier 3 (cloud)** | Managed | No config needed. |
+
+To use OpenAI embeddings on Tier 1:
+
+```python
+memory = CortexMemory(
+    user_id="alice",
+    storage="local",
+    anthropic_api_key="sk-ant-...",
+    openai_api_key="sk-...",       # ← triggers OpenAI embeddings, no local model
+)
+```
+
+To bring your own embedding function (any ChromaDB-compatible EF):
+
+```python
+from chromadb.utils.embedding_functions import CohereEmbeddingFunction
+
+memory = CortexMemory(
+    user_id="alice",
+    storage="local",
+    anthropic_api_key="...",
+    embedding_fn=CohereEmbeddingFunction(api_key="...", model_name="embed-english-v3.0"),
+)
+```
+
+---
+
+## How extraction works
+
+```
+Your conversation (list of messages)
+         │
+         ▼
+  Sent to Claude via tool use
+  (structured output — always returns JSON)
+         │
+         ▼
+  [{content, category, confidence}, ...]
+         │
+         ▼
+  For each extracted fact:
+  ┌─────────────────────────────────────┐
+  │  Similarity check vs stored facts   │
+  │  (cosine similarity ≥ 0.88)         │
+  │                                     │
+  │  No match → INSERT new memory       │
+  │  Match found → UPDATE existing      │
+  │    (merge confidence, update text)  │
+  └─────────────────────────────────────┘
+```
+
+**Deduplication matters.** If the user says "I use Python" in ten different sessions, you don't get ten records. The first creates the memory. Subsequent ones raise its confidence score. This keeps storage clean and facts trustworthy.
+
+---
+
+## How retrieval works
+
+`memory.get_context(query)` does three things:
+
+**1. Embed the query**
+The query string is turned into a vector (same embedding space as stored memories).
+
+**2. Semantic search**
+Find the stored memories with the most similar vectors. This finds conceptually related facts — not just keyword matches.
+
+**3. Synthesize**
+If 3+ results: Claude reads them and writes a 2–3 sentence paragraph tuned to the current query.
+If 1–2 results: returned as-is.
+
+The result is a **context string** — a natural paragraph like:
+
+> "Alice is a Python backend engineer at a fintech startup building a fraud detection service with FastAPI and Redis. She prefers async/await patterns and wants detailed technical explanations."
+
+This gets injected into the system prompt of your LLM call — the model sees it as background knowledge and uses it naturally.
+
+---
+
+## What the context string is (and isn't)
+
+<Callout type="error">
+  Context is a paragraph of facts for an LLM to read. It is not a user-facing string.
+
+  ```python
+  # ❌ Never do this
+  f"Welcome back! {context}"
+  # → "Welcome back! Alice is a Python engineer building fraud detection..."
+  ```
+</Callout>
+
+<Callout type="info">
+  Pass context to your LLM as system-prompt background. The model generates the user-facing response.
+
+  ```python
+  # ✅ Correct usage
+  response = await llm.messages.create(
+      system=f"You are a helpful assistant.\n\nBackground on this user:\n{context}",
+      messages=user_messages,
+  )
+  ```
+</Callout>
+
+---
+
+## Memory categories
+
+| Category | What it stores | Kept how long |
+|---|---|---|
+| `identity` | Name, role, background | Permanent |
+| `preference` | How they like things done | Evolves — updated when contradicted |
+| `goal` | Active projects, objectives | Medium — fades as projects complete |
+| `fact` | Stated facts | Long |
+| `episode` | Significant past events | Archived |
+
+---
+
+## What the decorator does internally
+
+When you use `@memory.wrap` or `@memory.node`, this is the exact sequence:
+
+```
+1. Your code calls chat(messages=[...], user_id="alice")
+              │
+              ▼
+2. Decorator intercepts
+              │
+              ▼
+3. get_context(messages[-1].content)
+   → retrieves + synthesizes relevant memories
+              │
+              ▼
+4. Context injected as system message
+   into a COPY of messages
+              │
+              ▼
+5. Your original function is called
+   with the enriched messages copy
+              │
+              ▼
+6. Your function returns a string (the reply)
+              │
+              ▼
+7. add(original_messages + [{role:"assistant", content: reply}])
+   → extracts memories from this exchange
+   → stores new facts
+              │
+              ▼
+8. Return the reply to your caller
+```
+
+Steps 3–4 and 6–7 are invisible to your function. You write normal LLM code; Cortex wraps it.
+
+---
+
+## Custom storage
+
+All three tiers implement the same `BaseStorage` interface. You can bring your own:
+
+```python
+from cortex.storage.base import BaseStorage
+
+class MyStorage(BaseStorage):
+    async def add(self, memory): ...
+    async def update(self, memory): ...
+    async def search(self, user_id, query, limit): ...
+    async def get_profile(self, user_id): ...
+    async def find_similar(self, user_id, content, threshold): ...
+    async def delete(self, user_id): ...
+
+memory = CortexMemory(user_id="alice", storage=MyStorage(), ...)
+```

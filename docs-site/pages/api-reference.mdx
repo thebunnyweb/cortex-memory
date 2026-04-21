@@ -1,0 +1,213 @@
+---
+title: API Reference
+description: Complete reference for CortexMemory
+---
+
+import { Callout } from 'nextra/components'
+
+# API Reference
+
+## `CortexMemory`
+
+```python
+from cortex import CortexMemory
+```
+
+### Constructor
+
+```python
+CortexMemory(
+    user_id:   str,
+    storage:   "local" | "postgres" | "cloud" | BaseStorage = "local",
+    llm:       "anthropic" | "openai" | LLMProvider         = "anthropic",
+    embedding: "local" | "openai" | "cohere" | "bedrock"
+               | EmbeddingProvider | None                   = None,
+    # None → each tier picks its own sensible default (see table below)
+
+    # Tier 1 (local)
+    persist_directory: str = ".cortex_memory",
+
+    # Tier 2 (postgres)
+    dsn: str = "",
+
+    # Tier 3 (cloud)
+    cortex_api_key:  str = "",
+    cortex_base_url: str = "https://api.cortexmemory.ai",
+
+    # LLM auth
+    anthropic_api_key: str | None = None,
+    openai_api_key:    str | None = None,
+    model:             str = "claude-opus-4-7",
+
+    # Embedding auth / options
+    embedding_model:   str        = "text-embedding-3-small",
+    embedding_base_url: str | None = None,   # Azure endpoint or proxy URL
+    embedding_headers:  dict | None = None,  # extra headers for proxy
+    embedding_client:   Any | None  = None,  # pre-configured client (full control)
+    cohere_api_key:     str | None  = None,
+    aws_region:         str | None  = None,
+)
+```
+
+**Embedding defaults when `embedding=None`:**
+
+| Tier | Default | Notes |
+|---|---|---|
+| `local` | `LocalEmbeddingProvider` | onnxruntime, ~23 MB downloaded once, no API key |
+| `postgres` | `OpenAIEmbeddingProvider` | requires `openai_api_key` |
+| `cloud` | Managed | no config needed |
+
+---
+
+## Decorators
+
+### `@memory.wrap`
+
+Wraps any LLM function. Loads memory before, saves after.
+
+```python
+@memory.wrap
+async def chat(messages: list, user_id: str) -> str:
+    ...
+```
+
+**Signature conventions:**
+- `messages` param — list of `{role, content}` dicts (injected with context before call)
+- `user_id` param — optional, falls back to `memory.user_id`
+
+**Options:**
+```python
+@memory.wrap(messages_param="msgs", user_id_param="uid")
+async def chat(msgs: list, uid: str) -> str: ...
+```
+
+Works with both `async def` and `def`.
+
+---
+
+### `@memory.node`
+
+Wraps a LangGraph node. One decorator replaces three nodes.
+
+```python
+@memory.node
+async def chat(state: dict) -> dict:
+    ...
+```
+
+**State conventions:**
+- `state["messages"]` — list of `{role, content}` dicts
+- `state["user_id"]` — optional, falls back to `memory.user_id`
+
+**Options:**
+```python
+@memory.node(messages_key="history", user_id_key="uid")
+async def chat(state: dict) -> dict: ...
+```
+
+---
+
+## Core methods
+
+### `add`
+
+```python
+await memory.add(messages: list[dict]) -> ExtractionResult
+```
+
+Extract memories from a conversation and store them.
+
+```python
+class ExtractionResult:
+    memories: list[dict]  # extracted memory objects
+    summary:  str         # one-sentence conversation summary
+```
+
+---
+
+### `get_context`
+
+```python
+await memory.get_context(query: str) -> str
+```
+
+Returns a synthesized context string ready to inject into a system prompt. Returns `""` if no memories exist.
+
+---
+
+### `search`
+
+```python
+await memory.search(query: str, limit: int = 5) -> list[MemorySearchResult]
+```
+
+```python
+class MemorySearchResult:
+    memory: Memory
+    score:  float   # 0.0 (irrelevant) → 1.0 (identical)
+```
+
+---
+
+### `get_profile`
+
+```python
+await memory.get_profile() -> UserProfile
+```
+
+```python
+class UserProfile:
+    user_id:      str
+    memories:     list[Memory]
+    last_updated: datetime | None
+    summary:      str            # formatted text block (property)
+```
+
+---
+
+### `clear`
+
+```python
+await memory.clear() -> None
+```
+
+Deletes all memories for this user. Irreversible.
+
+---
+
+## Sync wrappers
+
+```python
+memory.add_sync(messages)        # → ExtractionResult
+memory.get_context_sync(query)   # → str
+memory.search_sync(query, limit) # → list[MemorySearchResult]
+memory.get_profile_sync()        # → UserProfile
+```
+
+---
+
+## REST API (when running `cortex-server`)
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/health` | Health check |
+| `POST` | `/v1/memory/ingest` | Add conversation |
+| `POST` | `/v1/memory/search` | Semantic search |
+| `POST` | `/v1/memory/context` | Get context string |
+| `GET` | `/v1/memory/{user_id}/profile` | Full profile |
+| `DELETE` | `/v1/memory/{user_id}` | Clear memories |
+
+---
+
+## Environment variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | — | Anthropic API key |
+| `OPENAI_API_KEY` | — | OpenAI key (Tier 2 embeddings) |
+| `CORTEX_STORAGE` | `local` | `local`, `postgres`, or `cloud` |
+| `CORTEX_PERSIST_DIR` | `.cortex_memory` | Tier 1 directory |
+| `CORTEX_POSTGRES_DSN` | — | Tier 2 connection string |
+| `CORTEX_API_KEY` | — | Tier 3 cloud API key |
+| `CORTEX_HOST` | `0.0.0.0` | Server host |
+| `CORTEX_PORT` | `8765` | Server port |

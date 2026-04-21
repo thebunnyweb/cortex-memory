@@ -1,0 +1,101 @@
+---
+title: Deployment
+description: Running Cortex Memory in production
+---
+
+import { Steps, Callout, Tabs, Tab } from 'nextra/components'
+
+# Deployment
+
+## REST API Server
+
+```bash
+pip install 'cortex-memory[server]'
+export ANTHROPIC_API_KEY=sk-ant-...
+cortex-server
+# → http://0.0.0.0:8765
+# → Swagger UI at http://localhost:8765/docs
+```
+
+---
+
+## Docker
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+RUN pip install 'cortex-memory[server]'
+COPY .env .
+EXPOSE 8765
+CMD ["cortex-server"]
+```
+
+```bash
+docker build -t cortex-memory .
+docker run -p 8765:8765 --env-file .env cortex-memory
+```
+
+---
+
+## Docker Compose (Postgres)
+
+```yaml
+services:
+  cortex:
+    image: cortex-memory:latest
+    ports: ["8765:8765"]
+    environment:
+      CORTEX_STORAGE: postgres
+      CORTEX_POSTGRES_DSN: postgresql://cortex:secret@db:5432/cortex
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: cortex
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: cortex
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cortex"]
+      interval: 5s
+      retries: 5
+```
+
+---
+
+## MCP Server (Claude / Cursor)
+
+```bash
+pip install 'cortex-memory[mcp]'
+cortex-mcp
+```
+
+Add to your MCP settings:
+
+```json
+{
+  "mcpServers": {
+    "cortex-memory": {
+      "command": "cortex-mcp",
+      "env": {
+        "ANTHROPIC_API_KEY": "sk-ant-...",
+        "CORTEX_STORAGE": "local"
+      }
+    }
+  }
+}
+```
+
+---
+
+## Production checklist
+
+- [ ] Use Tier 2 or 3 for multi-user production (not Tier 1)
+- [ ] Store `ANTHROPIC_API_KEY` as a secret, not in code
+- [ ] Put the REST API behind an auth proxy — the server has no auth by default
+- [ ] Set `CORTEX_RELOAD=false` in production
+- [ ] Back up the `cortex_memories` Postgres table with your standard backup process

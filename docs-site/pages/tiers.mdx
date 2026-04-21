@@ -1,0 +1,148 @@
+---
+title: Storage Tiers
+description: Local, Postgres, and Cloud storage options
+---
+
+import { Callout, Tabs, Tab, Steps } from 'nextra/components'
+
+# Storage Tiers
+
+Start local with a single pip install, scale to Postgres for teams, move to managed cloud for enterprise. The API is identical across all three.
+
+---
+
+## Comparison
+
+| | Tier 1: Local | Tier 2: Postgres | Tier 3: Cloud |
+|---|---|---|---|
+| **Setup** | Zero | Postgres + pgvector | API key only |
+| **Install** | `pip install 'cortex-memory[local]'` | `pip install 'cortex-memory[postgres]'` | `pip install cortex-memory` |
+| **Embeddings** | `LocalEmbeddingProvider` (default) or any provider | `OpenAIEmbeddingProvider` (default) or any provider | Managed |
+| **Scale** | Single machine | Multi-user, team | Unlimited |
+| **Best for** | Prototyping | Production self-hosted | Enterprise |
+
+---
+
+## Tier 1 — Local
+
+```python
+memory = CortexMemory(
+    user_id="alice",
+    storage="local",
+    anthropic_api_key="sk-ant-...",
+    persist_directory=".cortex_memory",  # default
+)
+```
+
+Data persists to a local ChromaDB database. Survives process restarts. Safe for development and single-user apps.
+
+<Callout type="warning">
+  Not suitable for multi-process or multi-instance deployments — use Tier 2 or 3 for production.
+</Callout>
+
+---
+
+## Tier 2 — Postgres
+
+```python
+memory = CortexMemory(
+    user_id="alice",
+    storage="postgres",
+    dsn="postgresql://user:pass@localhost:5432/cortex",
+    anthropic_api_key="sk-ant-...", # extraction + synthesis
+    openai_api_key="sk-...",        # default embedding provider for postgres
+)
+```
+
+<Steps>
+
+### Install the pgvector extension
+
+```sql
+-- Run once on your Postgres instance
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+### Install the Python package
+
+```bash
+pip install 'cortex-memory[postgres]'
+```
+
+### Connect — schema is created automatically on first use
+
+```python
+memory = CortexMemory(storage="postgres", dsn="postgresql://...", ...)
+await memory.add(messages)  # table created on first call
+```
+
+</Steps>
+
+### Docker Compose (Postgres + Cortex server)
+
+```yaml
+services:
+  cortex:
+    image: cortex-memory:latest
+    environment:
+      CORTEX_STORAGE: postgres
+      CORTEX_POSTGRES_DSN: postgresql://cortex:secret@db:5432/cortex
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+    depends_on: [db]
+
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: cortex
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: cortex
+```
+
+---
+
+## Tier 3 — Cloud
+
+```python
+memory = CortexMemory(
+    user_id="alice",
+    storage="cloud",
+    cortex_api_key="cx-...",
+)
+```
+
+Everything — storage, embeddings, LLM inference — runs in Cortex Cloud. No infrastructure to manage, no separate API keys needed.
+
+---
+
+## Changing the embedding provider
+
+Each tier accepts any `EmbeddingProvider`. Pass it via the `embedding=` argument:
+
+```python
+from cortex import CortexMemory, BedrockEmbeddingProvider
+
+memory = CortexMemory(
+    user_id="alice",
+    storage="postgres",
+    dsn="postgresql://...",
+    embedding=BedrockEmbeddingProvider(aws_region="us-east-1"),
+    anthropic_api_key="sk-ant-...",
+)
+```
+
+→ See [Enterprise Auth (Embeddings)](/enterprise-embedding) for all providers and auth patterns.
+
+---
+
+## Switching tiers
+
+Change one argument. Nothing else changes:
+
+```python
+# Tier 1 → Tier 2
+CortexMemory(user_id="alice", storage="postgres", dsn="...", ...)
+
+# Tier 2 → Tier 3
+CortexMemory(user_id="alice", storage="cloud", cortex_api_key="cx-...", ...)
+```

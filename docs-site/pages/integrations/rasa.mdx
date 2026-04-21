@@ -1,0 +1,200 @@
+---
+title: Rasa
+description: Drop-in custom actions for Rasa bots
+---
+
+import { Callout, Steps, Tabs, Tab } from 'nextra/components'
+
+# Rasa
+
+Two custom actions give every Rasa bot persistent memory per user.
+
+---
+
+## How to use memory context correctly
+
+`memory_context` is a **synthesized paragraph of facts** — things like:
+
+> "Carol is a frequent traveler who flies economy, prefers window seats, and typically departs from Heathrow."
+
+<Callout type="error">
+  **Never dump context raw into a response string.**
+  ```python
+  # ❌ Wrong — reads like a database dump
+  dispatcher.utter_message(text=f"Welcome back! {context}")
+  # → "Welcome back! Carol is a frequent traveler who flies economy..."
+  ```
+</Callout>
+
+<Callout type="info">
+  **Pass context to an LLM to generate a natural response.**
+  ```python
+  # ✅ Correct — context informs the model, model writes the response
+  response = llm.messages.create(
+      system=f"What you know about the user: {context}",
+      messages=[{"role": "user", "content": "generate a personalized greeting"}],
+  )
+  dispatcher.utter_message(text=response.content[0].text)
+  # → "Welcome back, Carol! Ready to book another trip?"
+  ```
+</Callout>
+
+---
+
+## Action code
+
+```python
+import os, anthropic
+from rasa_sdk import Action, Tracker
+from rasa_sdk.executor import CollectingDispatcher
+from rasa_sdk.events import SlotSet
+from cortex import CortexMemory
+from cortex.core.models import MemoryCategory
+
+
+def _memory(user_id: str) -> CortexMemory:
+    return CortexMemory(
+        user_id=user_id,
+        storage="local",
+        anthropic_api_key=os.getenv("ANTHROPIC_API_KEY"),
+    )
+
+
+class ActionLoadMemoryContext(Action):
+    """Populates memory_context slot — call at conversation start."""
+
+    def name(self): return "action_load_memory_context"
+
+    def run(self, dispatcher, tracker, domain):
+        mem     = _memory(tracker.sender_id)
+        query   = tracker.latest_message.get("text", "")
+        context = mem.get_context_sync(query)
+        return [SlotSet("memory_context", context)]
+
+
+class ActionSaveMemory(Action):
+    """Saves current session to memory — call at conversation end."""
+
+    def name(self): return "action_save_memory"
+
+    def run(self, dispatcher, tracker, domain):
+        mem = _memory(tracker.sender_id)
+        messages = [
+            {"role": "user" if e["event"] == "user" else "assistant",
+             "content": e.get("text", "")}
+            for e in tracker.events
+            if e["event"] in ("user", "bot") and e.get("text")
+        ]
+        if messages:
+            mem.add_sync(messages)
+        return []
+
+
+class ActionPersonalizedGreet(Action):
+    """Generates a personalized greeting using memory context + LLM."""
+
+    def name(self): return "action_personalized_greet"
+
+    def run(self, dispatcher, tracker, domain):
+        mem     = _memory(tracker.sender_id)
+        profile = mem.get_profile_sync()
+
+        if not profile.memories:
+            dispatcher.utter_message(text="Hello! How can I help you?")
+            return []
+
+        context = mem.get_context_sync("greeting, who is this user")
+
+        # ✅ Feed context to LLM — let the model write the greeting
+        client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+        r = client.messages.create(
+            model="claude-haiku-4-5-20251001",
+            max_tokens=80,
+            system=(
+                f"What you know about the user: {context}\n\n"
+                "Write one brief, warm welcome-back greeting. "
+                "Use their name if you know it. No technical details."
+            ),
+            messages=[{"role": "user", "content": "greet"}],
+        )
+        dispatcher.utter_message(text=r.content[0].text.strip())
+        return []
+```
+
+---
+
+## Setup
+
+<Steps>
+
+### Add to `domain.yml`
+
+```yaml
+slots:
+  memory_context:
+    type: text
+    influence_conversation: false
+    mappings:
+      - type: custom
+
+actions:
+  - action_load_memory_context
+  - action_save_memory
+  - action_personalized_greet
+```
+
+### Add to `rules.yml`
+
+```yaml
+rules:
+  - rule: Load memory at start
+    steps:
+      - intent: session_started
+      - action: action_load_memory_context
+
+  - rule: Save memory on goodbye
+    steps:
+      - intent: goodbye
+      - action: action_save_memory
+      - action: utter_goodbye
+```
+
+### Use `memory_context` slot in LLM-powered actions
+
+```python
+class ActionAnswer(Action):
+    def name(self): return "action_answer"
+
+    def run(self, dispatcher, tracker, domain):
+        context = tracker.get_slot("memory_context") or ""
+        question = tracker.latest_message.get("text", "")
+
+        client = anthropic.Anthropic()
+        r = client.messages.create(
+            model="claude-opus-4-7",
+            max_tokens=512,
+            system=f"You are a helpful assistant.\n\nUser context:\n{context}",
+            messages=[{"role": "user", "content": question}],
+        )
+        dispatcher.utter_message(text=r.content[0].text)
+        return []
+```
+
+</Steps>
+
+---
+
+## Multi-instance deployments
+
+For multiple Rasa action server replicas, use Tier 2 so all instances share the same memory:
+
+```python
+def _memory(user_id: str) -> CortexMemory:
+    return CortexMemory(
+        user_id=user_id,
+        storage="postgres",
+        dsn=os.getenv("CORTEX_POSTGRES_DSN"),
+        anthropic_api_key=os.getenv("ANTHROPIC_API_KEY"),
+        openai_api_key=os.getenv("OPENAI_API_KEY"),
+    )
+```

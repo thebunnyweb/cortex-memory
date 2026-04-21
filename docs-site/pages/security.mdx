@@ -1,0 +1,80 @@
+---
+title: Security & Privacy
+description: Data handling, isolation, and GDPR compliance
+---
+
+import { Callout } from 'nextra/components'
+
+# Security & Privacy
+
+## What is stored
+
+Cortex stores only what the LLM extraction step deems worth remembering — identity facts, preferences, goals, and episodes. **Raw conversation text is never stored.** Only the extracted memory strings are persisted.
+
+---
+
+## Where data lives
+
+| Tier | Data location | Your control |
+|---|---|---|
+| Local | Your machine (`.cortex_memory/`) | Full |
+| Postgres | Your Postgres instance | Full |
+| Cloud | Cortex Cloud (SOC 2) | Shared |
+
+For Tier 1 and Tier 2, your data never leaves your infrastructure.
+
+---
+
+## User data isolation
+
+Every memory is scoped to a `user_id`. The storage layer enforces this — a search for `user_id="alice"` will never return `user_id="bob"` memories.
+
+<Callout type="warning">
+  Use non-guessable `user_id` values (UUIDs, not sequential integers) for multi-tenant deployments.
+</Callout>
+
+---
+
+## Deleting user data (GDPR / CCPA)
+
+```python
+await memory.clear()  # SDK
+
+# or REST API
+curl -X DELETE http://localhost:8765/v1/memory/{user_id}
+```
+
+Rows are hard-deleted. No soft-delete or audit trail by default.
+
+---
+
+## API authentication
+
+The built-in REST server has **no auth by default**. Add an auth layer for any deployment beyond localhost:
+
+```python
+from fastapi import Request, HTTPException
+from cortex.server.app import app
+
+@app.middleware("http")
+async def require_api_key(request: Request, call_next):
+    if request.headers.get("X-API-Key") != os.getenv("MY_SECRET_KEY"):
+        raise HTTPException(status_code=401)
+    return await call_next(request)
+```
+
+---
+
+## Air-gapped / local LLM
+
+For deployments where conversation data must not leave your network:
+
+```python
+from cortex.core.llm import LLMProvider
+
+class OllamaProvider:
+    async def extract(self, conversation): ...  # call local Ollama
+    async def synthesize(self, query, memories_text): ...
+
+memory = CortexMemory(user_id="alice", storage="local", llm=OllamaProvider())
+```

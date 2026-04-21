@@ -1,0 +1,306 @@
+---
+title: Enterprise Embeddings
+description: Pluggable embedding providers — OpenAI, Azure, Cohere, Bedrock, custom HTTP, local
+---
+
+import { Callout, Tabs, Tab } from 'nextra/components'
+
+# Enterprise Embeddings
+
+Embeddings are a first-class provider — configured exactly like the LLM. Every storage tier accepts an `EmbeddingProvider`, and you can bring your own.
+
+---
+
+## Defaults (if you don't set `embedding=`)
+
+| Tier | Default | Why |
+|---|---|---|
+| **Local** | `LocalEmbeddingProvider` | No API key needed; downloads `all-MiniLM-L6-v2` (~23 MB) once |
+| **Postgres** | `OpenAIEmbeddingProvider` | Production-grade, consistent dimensions |
+| **Cloud** | Managed | No config needed |
+
+---
+
+## Choosing an embedding provider
+
+```python
+from cortex import CortexMemory
+
+# Local model — zero API calls, no key needed
+memory = CortexMemory(user_id="alice", embedding="local", ...)
+
+# OpenAI
+memory = CortexMemory(user_id="alice", embedding="openai", openai_api_key="sk-...", ...)
+
+# Cohere
+memory = CortexMemory(user_id="alice", embedding="cohere", cohere_api_key="...", ...)
+
+# AWS Bedrock (IAM auth)
+memory = CortexMemory(user_id="alice", embedding="bedrock", aws_region="us-east-1", ...)
+```
+
+---
+
+## Enterprise auth per provider
+
+<Tabs items={['OpenAI / Azure', 'AWS Bedrock', 'Cohere', 'Custom proxy', 'Bring your own']}>
+  <Tab>
+    ```python
+    from cortex import CortexMemory, OpenAIEmbeddingProvider
+    from openai import AsyncAzureOpenAI
+
+    # Azure OpenAI embeddings
+    azure_client = AsyncAzureOpenAI(
+        azure_endpoint="https://your-resource.openai.azure.com",
+        api_version="2024-02-01",
+        api_key="your-azure-key",
+    )
+
+    memory = CortexMemory(
+        user_id="alice",
+        storage="postgres",
+        dsn="postgresql://...",
+        embedding=OpenAIEmbeddingProvider(
+            client=azure_client,
+            model="text-embedding-3-small",
+        ),
+        llm="anthropic",
+        anthropic_api_key="sk-ant-...",
+    )
+    ```
+  </Tab>
+  <Tab>
+    ```python
+    from cortex import CortexMemory, BedrockEmbeddingProvider
+
+    memory = CortexMemory(
+        user_id="alice",
+        storage="postgres",
+        dsn="postgresql://...",
+        embedding=BedrockEmbeddingProvider(
+            model="amazon.titan-embed-text-v1",
+            aws_region="us-east-1",
+            # Uses IAM role / instance profile — no API key
+        ),
+        llm="anthropic",
+        anthropic_api_key="sk-ant-...",
+    )
+    ```
+
+    For explicit credentials:
+    ```python
+    import boto3
+    bedrock_client = boto3.client(
+        "bedrock-runtime",
+        region_name="us-east-1",
+        aws_access_key_id="AKIA...",
+        aws_secret_access_key="...",
+    )
+    BedrockEmbeddingProvider(client=bedrock_client)
+    ```
+  </Tab>
+  <Tab>
+    ```python
+    from cortex import CortexMemory, CohereEmbeddingProvider
+
+    memory = CortexMemory(
+        user_id="alice",
+        embedding=CohereEmbeddingProvider(
+            api_key="...",
+            model="embed-english-v3.0",   # 1024 dims
+        ),
+        ...
+    )
+    ```
+  </Tab>
+  <Tab>
+    ```python
+    from cortex import CortexMemory, OpenAIEmbeddingProvider
+
+    # Any OpenAI-compatible proxy (LiteLLM, Portkey, Helicone)
+    memory = CortexMemory(
+        user_id="alice",
+        embedding=OpenAIEmbeddingProvider(
+            api_key=os.getenv("PROXY_API_KEY"),
+            base_url="https://proxy.company.com/v1",
+            extra_headers={"X-Team-ID": "payments"},
+            model="text-embedding-3-small",
+        ),
+        ...
+    )
+    ```
+  </Tab>
+  <Tab>
+    Implement the two-method protocol — any embedding service works:
+
+    ```python
+    from cortex import CortexMemory
+    from cortex.core.embedding import EmbeddingProvider
+
+    class MyEmbeddingProvider:
+        dimensions = 768   # must match your model's output size
+
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            # call your internal embedding service
+            response = await my_internal_api.embed(texts)
+            return response.vectors
+
+    memory = CortexMemory(
+        user_id="alice",
+        embedding=MyEmbeddingProvider(),
+        ...
+    )
+    ```
+
+    The `dimensions` attribute is used to create the Postgres `vector(N)` column correctly.
+    Make sure it matches your model's actual output.
+  </Tab>
+</Tabs>
+
+---
+
+## Internal / custom HTTP embedding API
+
+For orgs where the embedding model is behind an internal API — not OpenAI or Cohere — use `CustomHTTPEmbeddingProvider`. It supports **dynamically generated API keys** (vault, token service, SSO) via callables.
+
+### Minimal — static key
+
+```python
+from cortex import CortexMemory
+from cortex.core.embedding import CustomHTTPEmbeddingProvider
+
+memory = CortexMemory(
+    user_id="alice",
+    embedding=CustomHTTPEmbeddingProvider(
+        url="https://embeddings.internal.company.com/v1/embed",
+        dimensions=768,
+        api_key="static-key",
+    ),
+    ...
+)
+```
+
+### Dynamic key — sync lambda
+
+The `api_key` callable is invoked **fresh on every request** — no stale tokens.
+
+```python
+CustomHTTPEmbeddingProvider(
+    url="https://embeddings.internal.company.com/v1/embed",
+    dimensions=768,
+    api_key=lambda: vault.get_secret("embed-api-key"),
+)
+```
+
+### Dynamic key — async function
+
+```python
+async def get_token() -> str:
+    return await token_service.generate(scope="embeddings")
+
+CustomHTTPEmbeddingProvider(
+    url="https://ml-platform.company.com/embed",
+    dimensions=512,
+    api_key=get_token,
+)
+```
+
+### Custom request / response shape
+
+If your API doesn't speak OpenAI-compatible JSON:
+
+```python
+CustomHTTPEmbeddingProvider(
+    url="https://ml-platform.company.com/embed",
+    dimensions=512,
+    api_key=get_token,
+    build_request=lambda texts: {"sentences": texts, "model": "internal-v3"},
+    parse_response=lambda r: [item["vector"] for item in r["results"]],
+)
+```
+
+### Full header control — multiple auth headers
+
+When your API requires more than just `Authorization` (org ID, cost center, SSO scope):
+
+```python
+async def get_headers() -> dict:
+    token = await sso.get_token(scope="ml:embed")
+    return {
+        "Authorization": f"Bearer {token}",
+        "X-Org-ID": os.getenv("ORG_ID"),
+        "X-Cost-Center": "engineering",
+    }
+
+CustomHTTPEmbeddingProvider(
+    url="https://embeddings.company.com/embed",
+    dimensions=768,
+    headers=get_headers,   # callable — resolved fresh every request
+)
+```
+
+<Callout type="info">
+  `api_key` and `headers` both accept:
+  - A plain value (`str` / `dict`) — used as-is
+  - A sync callable `() -> str | dict` — called on every request
+  - An async callable `async () -> str | dict` — awaited on every request
+
+  `headers` is merged **on top of** the `Authorization` header set by `api_key`, so you can use either or both. If `headers` sets its own `Authorization`, it wins.
+</Callout>
+
+### Constructor reference
+
+```python
+CustomHTTPEmbeddingProvider(
+    url:             str,                          # full endpoint URL
+    dimensions:      int,                          # must match your model's output
+    api_key:         str | Callable | None = None, # static, sync, or async callable
+    headers:         dict | Callable | None = None,
+    build_request:   Callable[[list[str]], dict] | None = None,
+    parse_response:  Callable[[dict], list[list[float]]] | None = None,
+    method:          str = "POST",
+    timeout:         int = 30,
+)
+```
+
+**Default request shape** (if `build_request` not set):
+```json
+{ "input": ["text1", "text2"] }
+```
+
+**Default response shapes** (if `parse_response` not set — first match wins):
+```json
+{ "data": [{ "embedding": [...] }] }          // OpenAI-compatible
+{ "embeddings": [[...], [...]] }               // flat list
+[[...], [...]]                                  // root array
+```
+
+Requires: `pip install httpx`
+
+---
+
+## Dimension mismatch warning
+
+<Callout type="warning">
+  If you change your embedding provider after the Postgres table has already been created, the vector dimensions may not match and queries will fail.
+
+  To switch providers on an existing Postgres deployment:
+  1. Delete all memories: `DELETE FROM cortex_memories;`
+  2. Drop and recreate the embedding index: `DROP INDEX idx_cortex_embedding;`
+  3. Alter the column: `ALTER TABLE cortex_memories ALTER COLUMN embedding TYPE vector(NEW_DIM);`
+  4. Restart with the new provider — the index is recreated automatically.
+
+  For Tier 1 (local/ChromaDB), delete the `.cortex_memory/` directory and start fresh.
+</Callout>
+
+---
+
+## Dimension reference
+
+| Provider | Model | Dimensions |
+|---|---|---|
+| `LocalEmbeddingProvider` | all-MiniLM-L6-v2 | 384 |
+| `OpenAIEmbeddingProvider` | text-embedding-3-small | 1536 |
+| `OpenAIEmbeddingProvider` | text-embedding-3-large | 3072 |
+| `CohereEmbeddingProvider` | embed-english-v3.0 | 1024 |
+| `BedrockEmbeddingProvider` | amazon.titan-embed-text-v1 | 1536 |

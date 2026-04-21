@@ -1,0 +1,135 @@
+---
+title: LangGraph
+description: One decorator replaces three nodes
+---
+
+import { Callout, Tabs, Tab } from 'nextra/components'
+
+# LangGraph
+
+One decorator. No separate load/save nodes. Memory is fully automatic.
+
+---
+
+## Before vs. after
+
+<Tabs items={['With @memory.node', 'Without Cortex']}>
+  <Tab>
+    ```python
+    memory = CortexMemory(user_id="alice", storage="local", anthropic_api_key="...")
+
+    @memory.node
+    async def chat(state: dict) -> dict:
+        response = await llm(state["messages"])
+        return {"messages": [{"role": "assistant", "content": response}]}
+
+    graph.add_node("chat", chat)
+    graph.set_entry_point("chat")
+    graph.add_edge("chat", END)
+    ```
+  </Tab>
+  <Tab>
+    ```python
+    # Without Cortex — 3 extra nodes, 30+ lines of plumbing
+    async def load_memory(state): ...
+    async def chat(state): ...
+    async def save_memory(state): ...
+
+    graph.add_node("load_memory", load_memory)
+    graph.add_node("chat", chat)
+    graph.add_node("save_memory", save_memory)
+    graph.set_entry_point("load_memory")
+    graph.add_edge("load_memory", "chat")
+    graph.add_edge("chat", "save_memory")
+    graph.add_edge("save_memory", END)
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Full working example
+
+```python
+import asyncio, os
+from typing import Annotated, TypedDict
+import operator
+import anthropic
+from langgraph.graph import StateGraph, END
+from cortex import CortexMemory
+
+class ChatState(TypedDict):
+    messages: Annotated[list[dict], operator.add]
+    user_id:  str
+
+llm    = anthropic.AsyncAnthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+memory = CortexMemory(user_id="alice", storage="local", anthropic_api_key=os.getenv("ANTHROPIC_API_KEY"))
+
+@memory.node
+async def chat(state: ChatState) -> dict:
+    response = await llm.messages.create(
+        model="claude-opus-4-7",
+        max_tokens=512,
+        messages=state["messages"],
+    )
+    return {"messages": [{"role": "assistant", "content": response.content[0].text}]}
+
+builder = StateGraph(ChatState)
+builder.add_node("chat", chat)
+builder.set_entry_point("chat")
+builder.add_edge("chat", END)
+chatbot = builder.compile()
+
+async def send(msg: str) -> str:
+    result = await chatbot.ainvoke({
+        "messages": [{"role": "user", "content": msg}],
+        "user_id": "alice",
+    })
+    return result["messages"][-1]["content"]
+
+asyncio.run(send("Hi, I'm Alice — Python engineer building a fraud detection API"))
+asyncio.run(send("What should I watch out for with Redis connection pools?"))
+# Second call will reference Alice's stack automatically
+```
+
+---
+
+## How `@memory.node` works
+
+1. Reads `state["messages"]` and `state["user_id"]`
+2. Retrieves relevant memories → injects as system message (into a copy of state)
+3. Calls your node with the enriched state
+4. After your node returns, saves `original_messages + new_messages` to memory
+
+<Callout type="info">
+  The context injection is invisible to your function — `state["messages"]` inside your node contains the enriched version. The original messages are used for storage, not the context-injected ones.
+</Callout>
+
+---
+
+## Multi-user graphs
+
+`@memory.node` reads `user_id` from the state dict. For multi-user apps, just include it:
+
+```python
+# State must include user_id
+class ChatState(TypedDict):
+    messages: Annotated[list[dict], operator.add]
+    user_id:  str  # ← Cortex reads this automatically
+
+# Each invocation gets its own memory scope
+await chatbot.ainvoke({"messages": [...], "user_id": "alice"})
+await chatbot.ainvoke({"messages": [...], "user_id": "bob"})
+```
+
+---
+
+## State key names
+
+If your state uses different key names:
+
+```python
+@memory.node(messages_key="chat_history", user_id_key="uid")
+async def chat(state: dict) -> dict:
+    ...
+```

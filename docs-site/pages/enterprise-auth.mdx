@@ -1,0 +1,181 @@
+---
+title: Enterprise Auth
+description: Azure OpenAI, AWS Bedrock, SSO proxies, and custom auth layers
+---
+
+import { Callout, Tabs, Tab } from 'nextra/components'
+
+# Enterprise Auth
+
+Many enterprise environments cannot use Anthropic or OpenAI API keys directly. Cortex supports every auth pattern without requiring you to change your LLM calling code.
+
+---
+
+## The pattern
+
+Cortex accepts a **pre-configured client instance**. Your security team controls how that client authenticates — Cortex just uses it.
+
+```python
+from cortex import CortexMemory
+from cortex.core.llm import AnthropicProvider
+
+# You configure auth. You pass the client. Cortex uses it.
+my_client = your_enterprise_auth_setup()
+
+memory = CortexMemory(
+    user_id="alice",
+    storage="local",
+    llm=AnthropicProvider(client=my_client, model="claude-opus-4-7"),
+)
+```
+
+---
+
+## Auth options
+
+<Tabs items={['AWS Bedrock', 'Azure OpenAI', 'LiteLLM / Proxy', 'Custom base URL', 'Bring your own client']}>
+  <Tab>
+    ```python
+    # pip install 'anthropic[bedrock]'
+    from cortex.core.llm import BedrockProvider
+
+    memory = CortexMemory(
+        user_id="alice",
+        storage="local",
+        llm=BedrockProvider(
+            model="anthropic.claude-3-5-sonnet-20241022-v2:0",
+            aws_region="us-east-1",
+            # Uses IAM role / instance profile — no API key needed
+        ),
+    )
+    ```
+
+    For explicit credentials:
+    ```python
+    import anthropic
+    from cortex.core.llm import AnthropicProvider
+
+    bedrock = anthropic.AsyncAnthropicBedrock(
+        aws_access_key="AKIA...",
+        aws_secret_key="...",
+        aws_session_token="...",  # for assumed roles
+        aws_region="us-east-1",
+    )
+    llm = AnthropicProvider(client=bedrock, model="anthropic.claude-3-5-sonnet-20241022-v2:0")
+    ```
+  </Tab>
+  <Tab>
+    ```python
+    from openai import AsyncAzureOpenAI
+    from cortex.core.llm import OpenAIProvider
+
+    azure_client = AsyncAzureOpenAI(
+        azure_endpoint="https://your-resource.openai.azure.com",
+        api_version="2024-02-01",
+        api_key=os.getenv("AZURE_OPENAI_KEY"),
+        # or use DefaultAzureCredential for managed identity:
+        # azure_ad_token_provider=...
+    )
+
+    memory = CortexMemory(
+        user_id="alice",
+        storage="local",
+        llm=OpenAIProvider(client=azure_client, model="gpt-4o"),
+    )
+    ```
+  </Tab>
+  <Tab>
+    LiteLLM, Portkey, Helicone, and similar proxies expose an OpenAI-compatible API:
+
+    ```python
+    from cortex.core.llm import OpenAIProvider
+
+    memory = CortexMemory(
+        user_id="alice",
+        storage="local",
+        llm=OpenAIProvider(
+            api_key=os.getenv("PROXY_API_KEY"),
+            base_url="https://proxy.company.com/v1",
+            model="gpt-4o",                         # or your proxy model name
+            extra_headers={"X-Team-ID": "payments"} # optional proxy headers
+        ),
+    )
+    ```
+  </Tab>
+  <Tab>
+    For an internal gateway that wraps the Anthropic API:
+
+    ```python
+    from cortex.core.llm import AnthropicProvider
+
+    memory = CortexMemory(
+        user_id="alice",
+        storage="local",
+        llm=AnthropicProvider(
+            api_key=os.getenv("INTERNAL_GATEWAY_KEY"),
+            base_url="https://ai-gateway.company.com/anthropic",
+            model="claude-opus-4-7",
+        ),
+    )
+    ```
+  </Tab>
+  <Tab>
+    For full control — any object that implements `extract` and `synthesize`:
+
+    ```python
+    from cortex.core.llm import LLMProvider
+
+    class MyEnterpriseProvider:
+        """Calls your internal AI platform."""
+
+        async def extract(self, conversation: list[dict]) -> dict:
+            # call your internal API
+            result = await internal_api.extract_memories(conversation)
+            return {"memories": result.memories, "summary": result.summary}
+
+        async def synthesize(self, query: str, memories_text: str) -> str:
+            # call your internal API
+            return await internal_api.synthesize(query, memories_text)
+
+    memory = CortexMemory(
+        user_id="alice",
+        storage="local",
+        llm=MyEnterpriseProvider(),
+    )
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Environment variable approach (12-factor)
+
+For teams that configure everything via environment variables:
+
+```bash
+# .env
+CORTEX_LLM_BACKEND=openai
+OPENAI_API_KEY=...
+OPENAI_BASE_URL=https://proxy.company.com/v1   # optional override
+```
+
+```python
+import os
+
+llm_backend = os.getenv("CORTEX_LLM_BACKEND", "anthropic")
+
+memory = CortexMemory(
+    user_id=user_id,
+    storage=os.getenv("CORTEX_STORAGE", "local"),
+    llm=llm_backend,
+    anthropic_api_key=os.getenv("ANTHROPIC_API_KEY"),
+    openai_api_key=os.getenv("OPENAI_API_KEY"),
+    base_url=os.getenv("OPENAI_BASE_URL"),  # picked up by OpenAIProvider
+)
+```
+
+---
+
+<Callout type="info">
+  **Air-gapped deployments** — if conversation data must never leave your network, implement a `LLMProvider` backed by a local model (Ollama, vLLM, etc.). See the "Bring your own client" tab above.
+</Callout>
