@@ -6,4 +6,10 @@ const withNextra = nextra({
   defaultShowCopyCode: true,
 })
 
-export default withNextra({})
+const isProd = process.env.NODE_ENV === 'production'
+
+export default withNextra({
+  output: 'export',
+  basePath: isProd ? '/cortex-memory' : '',
+  images: { unoptimized: true },
+})

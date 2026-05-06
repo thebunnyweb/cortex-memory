@@ -1,0 +1,327 @@
+---
+title: Getting Started
+description: Step-by-step guide — from zero to a fully working memory-powered chatbot
+---
+
+import { Callout, Steps, Tabs, Tab } from 'nextra/components'
+
+# Getting Started
+
+This guide takes you from zero to a fully working chatbot with long-term memory — step by step, no assumptions. By the end, your bot will remember who users are across sessions, what they're working on, and how they like things done.
+
+---
+
+## Why memory matters — a quick demo
+
+Without memory, every conversation starts cold:
+
+```
+Session 1:
+  User: I'm Alice, Python engineer at a fintech startup.
+  Bot:  Nice to meet you, Alice!
+
+Session 2 (next day):
+  User: How should I tune my Redis pool?
+  Bot:  Here are some general tips for Redis... (no idea who Alice is)
+```
+
+With Cortex:
+
+```
+Session 2 (next day):
+  User: How should I tune my Redis pool?
+  Bot:  Since you're building a fraud detection API with FastAPI and Redis
+        targeting 10k RPS, I'd start by setting max_connections to...
+        (Alice's stack remembered automatically)
+```
+
+Cortex extracts facts from every conversation and retrieves the relevant ones next time — automatically, with one decorator.
+
+---
+
+## What you need
+
+- Python 3.9 or newer
+- An Anthropic API key — get one free at [console.anthropic.com](https://console.anthropic.com) → **API Keys**
+- 5 minutes
+
+---
+
+## Setup
+
+<Steps>
+
+### Create a project folder and virtual environment
+
+```bash
+mkdir my-ai-app && cd my-ai-app
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+```
+
+### Install Cortex
+
+```bash
+pip install 'cortex-memory[local]'
+```
+
+This installs everything for Tier 1 (local mode):
+- **ChromaDB** — stores memories on disk, no server needed
+- **all-MiniLM-L6-v2** — local embedding model, downloads ~23 MB on first run
+- **Anthropic SDK** — for memory extraction and synthesis
+
+### Add your API key
+
+Create a `.env` file:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-your-key-here
+```
+
+<Callout type="info">
+  Your key stays local — never leaves your machine in Tier 1. Cortex only calls Anthropic to extract facts from conversations and synthesize context, not to store or retrieve memories.
+</Callout>
+
+</Steps>
+
+---
+
+## Your first memory-powered chatbot
+
+Create `chatbot.py`:
+
+```python
+import asyncio, os
+from dotenv import load_dotenv
+import anthropic
+from cortex import CortexMemory
+
+load_dotenv()
+
+# One line to set up memory
+memory = CortexMemory(
+    user_id="alice",
+    storage="local",
+    anthropic_api_key=os.getenv("ANTHROPIC_API_KEY"),
+)
+
+# Wrap your LLM function — that's the only change
+@memory.wrap
+async def chat(messages: list, user_id: str = "alice") -> str:
+    client = anthropic.AsyncAnthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+    r = await client.messages.create(
+        model="claude-haiku-4-5-20251001",
+        max_tokens=256,
+        messages=messages,
+    )
+    return r.content[0].text
+
+
+async def main():
+    print("=== Session 1 — Alice introduces herself ===\n")
+
+    reply = await chat(
+        messages=[{"role": "user", "content": "Hi! I'm Alice, a Python backend engineer at a fintech startup. I'm building a fraud detection service with FastAPI and Redis."}],
+        user_id="alice",
+    )
+    print(f"Bot: {reply}\n")
+
+    reply = await chat(
+        messages=[{"role": "user", "content": "I prefer async/await everywhere and my team has 4 engineers."}],
+        user_id="alice",
+    )
+    print(f"Bot: {reply}\n")
+
+    print("=== Session 2 — New session, memory kicks in ===\n")
+
+    # No introduction needed — Cortex remembers Alice
+    reply = await chat(
+        messages=[{"role": "user", "content": "How should I tune my Redis connection pool?"}],
+        user_id="alice",
+    )
+    print(f"Bot: {reply}\n")
+
+    print("=== What Cortex stored about Alice ===\n")
+    profile = await memory.get_profile()
+    print(profile.summary)
+
+
+asyncio.run(main())
+```
+
+Run it:
+
+```bash
+python chatbot.py
+```
+
+**What you'll see:** In Session 2, the bot answers the Redis question knowing Alice's stack, her role, and her team size — without being told again.
+
+---
+
+## What's happening under the hood
+
+```
+You call chat(messages=[...], user_id="alice")
+           │
+           ▼
+  @memory.wrap intercepts
+           │
+           ├─ get_context("How should I tune Redis...?")
+           │    → finds: engineer, FastAPI+Redis, 10k RPS, team of 4
+           │    → synthesizes: "Alice is tuning Redis for a fraud detection
+           │       API targeting 10k RPS — pool sizing should account for..."
+           │
+           ├─ injects that context into the message
+           │
+           ▼
+  Your original chat() function runs
+  (Claude sees the context automatically)
+           │
+           ▼
+  add(messages + reply)
+  → Claude extracts any new facts
+  → stored for next time
+           │
+           ▼
+  Returns reply to you
+```
+
+Your function didn't change at all.
+
+---
+
+## Explore memory directly
+
+Add this to your script to poke around:
+
+```python
+# Search memories semantically
+results = await memory.search("technical preferences", limit=5)
+for r in results:
+    print(f"[{r.memory.category.value}] {r.memory.content}  (score: {r.score:.2f})")
+
+# Get a synthesized context for a specific question
+context = await memory.get_context("What framework does Alice use?")
+print(context)
+
+# Full profile
+profile = await memory.get_profile()
+print(profile.summary)
+
+# Clear everything (irreversible)
+await memory.clear()
+```
+
+---
+
+## Enterprise auth
+
+If your org uses an internal AI gateway, AWS Bedrock, or Azure OpenAI instead of a direct Anthropic key — swap out the LLM provider. Everything else stays the same.
+
+<Tabs items={['AWS Bedrock', 'Azure OpenAI', 'Internal gateway']}>
+  <Tab>
+    ```bash
+    pip install 'anthropic[bedrock]'
+    ```
+
+    ```python
+    from cortex import CortexMemory
+    from cortex.core.llm import BedrockProvider
+
+    memory = CortexMemory(
+        user_id="alice",
+        storage="local",
+        # Uses your IAM role — no API key needed
+        llm=BedrockProvider(
+            aws_region="us-east-1",
+            model="anthropic.claude-3-5-sonnet-20241022-v2:0",
+        ),
+    )
+
+    @memory.wrap
+    async def chat(messages: list, user_id: str = "alice") -> str:
+        # Your LLM call here — unchanged
+        ...
+    ```
+
+    <Callout type="info">
+      Bedrock uses your AWS IAM role or instance profile — no API key in your code.
+      Make sure your role has `bedrock:InvokeModel` permission.
+    </Callout>
+  </Tab>
+  <Tab>
+    ```bash
+    pip install openai
+    ```
+
+    ```python
+    from openai import AsyncAzureOpenAI
+    from cortex import CortexMemory
+    from cortex.core.llm import OpenAIProvider
+
+    azure_client = AsyncAzureOpenAI(
+        azure_endpoint="https://your-resource.openai.azure.com",
+        api_version="2024-02-01",
+        api_key=os.getenv("AZURE_OPENAI_KEY"),
+    )
+
+    memory = CortexMemory(
+        user_id="alice",
+        storage="local",
+        llm=OpenAIProvider(client=azure_client, model="gpt-4o"),
+    )
+
+    @memory.wrap
+    async def chat(messages: list, user_id: str = "alice") -> str:
+        # Your LLM call here — unchanged
+        ...
+    ```
+  </Tab>
+  <Tab>
+    ```python
+    from cortex import CortexMemory
+    from cortex.core.llm import AnthropicProvider
+
+    memory = CortexMemory(
+        user_id="alice",
+        storage="local",
+        llm=AnthropicProvider(
+            api_key=os.getenv("GATEWAY_API_KEY"),
+            base_url="https://ai-gateway.company.com/anthropic",
+        ),
+    )
+
+    @memory.wrap
+    async def chat(messages: list, user_id: str = "alice") -> str:
+        # Your LLM call here — unchanged
+        ...
+    ```
+
+    <Callout type="info">
+      Your gateway URL replaces the Anthropic base URL — Cortex routes all
+      memory extraction and synthesis calls through it automatically.
+    </Callout>
+  </Tab>
+</Tabs>
+
+---
+
+## Multi-user apps
+
+Pass `user_id` per call — each user gets their own isolated memory:
+
+```python
+# Alice and Bob have completely separate memories
+await chat(messages=[...], user_id="alice")
+await chat(messages=[...], user_id="bob")
+```
+
+---
+
+## What's next
+
+- **Scale to Postgres** — when you need multi-instance or team scale → [Storage Tiers](/tiers)
+- **LangGraph** — one decorator replaces three nodes → [LangGraph guide](/integrations/langgraph)
+- **REST API** — expose memory over HTTP for any language → [API Reference](/api-reference)
+- **Custom embeddings** — internal embedding API with dynamic keys → [Enterprise Embeddings](/enterprise-embedding)

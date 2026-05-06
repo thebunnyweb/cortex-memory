@@ -54,26 +54,17 @@ Embeddings are what make semantic search work. Every memory fact needs to be emb
 To use OpenAI embeddings on Tier 1:
 
 ```python
+from cortex import CortexMemory, OpenAIEmbeddingProvider
+
 memory = CortexMemory(
     user_id="alice",
     storage="local",
     anthropic_api_key="sk-ant-...",
-    openai_api_key="sk-...",       # ← triggers OpenAI embeddings, no local model
+    embedding=OpenAIEmbeddingProvider(api_key="sk-..."),
 )
 ```
 
-To bring your own embedding function (any ChromaDB-compatible EF):
-
-```python
-from chromadb.utils.embedding_functions import CohereEmbeddingFunction
-
-memory = CortexMemory(
-    user_id="alice",
-    storage="local",
-    anthropic_api_key="...",
-    embedding_fn=CohereEmbeddingFunction(api_key="...", model_name="embed-english-v3.0"),
-)
-```
+To use Cohere, Bedrock, or a custom internal API — see [Enterprise Embeddings](/enterprise-embedding).
 
 ---
 
@@ -180,8 +171,9 @@ When you use `@memory.wrap` or `@memory.node`, this is the exact sequence:
    → retrieves + synthesizes relevant memories
               │
               ▼
-4. Context injected as system message
-   into a COPY of messages
+4. Context injected into a COPY of messages
+   (prepended to first user message, or
+    appended to existing system message)
               │
               ▼
 5. Your original function is called

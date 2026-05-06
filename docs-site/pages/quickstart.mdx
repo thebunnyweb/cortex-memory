@@ -87,7 +87,7 @@ python examples/01_quickstart.py
 When you called `chat()` the second time, Cortex automatically:
 
 1. **Retrieved** relevant memories about Alice (identity, preferences, stack)
-2. **Injected** them as a system message before calling your LLM
+2. **Injected** them as context into your message before calling your LLM
 3. **Saved** the new exchange back to memory after
 
 Your LLM function didn't change at all. The decorator handled everything.

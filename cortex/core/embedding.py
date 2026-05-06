@@ -48,7 +48,7 @@ class LocalEmbeddingProvider:
             raise ImportError("Run: pip install 'cortex-memory[local]'")
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        return [list(v) for v in self._ef(texts)]
+        return [[float(x) for x in v] for v in self._ef(texts)]
 
 
 # ── OpenAI ────────────────────────────────────────────────────────────────────

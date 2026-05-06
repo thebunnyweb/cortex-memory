@@ -161,16 +161,27 @@ OPENAI_BASE_URL=https://proxy.company.com/v1   # optional override
 
 ```python
 import os
+from cortex import CortexMemory
+from cortex.core.llm import OpenAIProvider, AnthropicProvider
 
 llm_backend = os.getenv("CORTEX_LLM_BACKEND", "anthropic")
+
+if llm_backend == "openai":
+    llm = OpenAIProvider(
+        api_key=os.getenv("OPENAI_API_KEY"),
+        base_url=os.getenv("OPENAI_BASE_URL"),   # proxy override if set
+        model=os.getenv("OPENAI_MODEL", "gpt-4o"),
+    )
+else:
+    llm = AnthropicProvider(
+        api_key=os.getenv("ANTHROPIC_API_KEY"),
+        model=os.getenv("ANTHROPIC_MODEL", "claude-opus-4-7"),
+    )
 
 memory = CortexMemory(
     user_id=user_id,
     storage=os.getenv("CORTEX_STORAGE", "local"),
-    llm=llm_backend,
-    anthropic_api_key=os.getenv("ANTHROPIC_API_KEY"),
-    openai_api_key=os.getenv("OPENAI_API_KEY"),
-    base_url=os.getenv("OPENAI_BASE_URL"),  # picked up by OpenAIProvider
+    llm=llm,
 )
 ```
 

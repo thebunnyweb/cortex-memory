@@ -27,3 +27,5 @@ htmlcov/
 
 # MkDocs build output
 site/
+
+.workmap/

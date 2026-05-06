@@ -97,7 +97,7 @@ asyncio.run(send("What should I watch out for with Redis connection pools?"))
 ## How `@memory.node` works
 
 1. Reads `state["messages"]` and `state["user_id"]`
-2. Retrieves relevant memories → injects as system message (into a copy of state)
+2. Retrieves relevant memories → injects as context into the messages (into a copy of state)
 3. Calls your node with the enriched state
 4. After your node returns, saves `original_messages + new_messages` to memory
 

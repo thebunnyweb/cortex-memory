@@ -101,15 +101,24 @@ def _build_llm(backend: Union[LLMBackend, LLMProvider], **kw) -> LLMProvider:
 
 
 def _inject_context(messages: list[dict], context: str) -> list[dict]:
-    """Prepend or append memory context to the system message."""
+    """Inject memory context into messages in a provider-agnostic way.
+
+    - If a system message already exists (OpenAI style), append to it.
+    - Otherwise prepend context to the first user message — works with
+      Anthropic, OpenAI, and any other provider.
+    """
     messages = list(messages)
+    context_block = f"[Relevant context about this user: {context}]"
     if messages and messages[0].get("role") == "system":
         messages[0] = {
             **messages[0],
-            "content": f"{messages[0]['content']}\n\n--- User memory context ---\n{context}",
+            "content": f"{messages[0]['content']}\n\n{context_block}",
         }
     else:
-        messages.insert(0, {"role": "system", "content": f"User memory context:\n{context}"})
+        for i, msg in enumerate(messages):
+            if msg.get("role") == "user":
+                messages[i] = {**msg, "content": f"{context_block}\n\n{msg['content']}"}
+                break
     return messages
 
 

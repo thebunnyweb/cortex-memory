@@ -9,10 +9,10 @@ export default {
   ),
 
   project: {
-    link: 'https://github.com/your-org/cortex-memory',
+    link: 'https://github.com/thebunnyweb/cortex-memory',
   },
 
-  docsRepositoryBase: 'https://github.com/your-org/cortex-memory/tree/main/docs-site',
+  docsRepositoryBase: 'https://github.com/thebunnyweb/cortex-memory/tree/main/docs-site',
 
   useNextSeoProps() {
     const { asPath } = useRouter()
